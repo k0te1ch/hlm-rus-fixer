@@ -18,18 +18,11 @@ pub enum State {
     Unknown,
 }
 
-/// True, если в пути только ASCII (движок игры ломается о не-ASCII символы).
-fn is_ascii_path(s: &str) -> bool {
-    s.is_ascii()
-}
-
-/// Куда патчить: %APPDATA%, если он латинский; иначе %PROGRAMDATA%
-/// (случай русского имени пользователя Windows).
+/// Куда патчить: всегда %PROGRAMDATA% (C:\ProgramData) — путь гарантированно
+/// латинский независимо от имени пользователя Windows и папки «Документы»,
+/// и доступен на запись обычному пользователю без прав администратора.
 pub fn target_csidl() -> u8 {
-    match env::var("APPDATA") {
-        Ok(p) if is_ascii_path(&p) => CSIDL_APPDATA,
-        _ => CSIDL_COMMON_APPDATA,
-    }
+    CSIDL_COMMON_APPDATA
 }
 
 /// Папка, куда игра будет складывать конфиг/сейвы после патча.

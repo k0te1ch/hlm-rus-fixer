@@ -28,17 +28,14 @@ for other apps. Patching the game itself is much cleaner.
 ## The fix
 
 A **single byte**: at the only call site of `SHGetFolderPathA`, the
-`CSIDL_PERSONAL` argument (`0x05`, Documents) is changed to:
-
-- `CSIDL_APPDATA` (`0x1A`, `%APPDATA%`) — when your `%APPDATA%` path is
-  ASCII-only;
-- `CSIDL_COMMON_APPDATA` (`0x23`, `%PROGRAMDATA%`) — when your Windows
-  username is Cyrillic (so `%APPDATA%` contains Cyrillic too).
-  `C:\ProgramData` is always ASCII and writable without admin rights.
+`CSIDL_PERSONAL` argument (`0x05`, Documents) is changed to
+`CSIDL_COMMON_APPDATA` (`0x23`, `%PROGRAMDATA%`). `C:\ProgramData` is
+guaranteed ASCII regardless of the Windows username or Documents location,
+and is writable by regular users without admin rights.
 
 The game then stores its config and saves in
-`%APPDATA%\My Games\HotlineMiami` (or `%PROGRAMDATA%\...`) and the
-localization loads correctly.
+`%PROGRAMDATA%\My Games\HotlineMiami`, and the localization loads
+correctly.
 
 The patcher finds the patch location **via the PE import table**, not a
 hardcoded offset, so it works on any build of the exe.
@@ -68,13 +65,12 @@ cargo build --release
 2. Open it in a hex editor.
 3. Find the byte sequence `6A 00 6A 00 6A 05 6A 00 FF 15` —
    that's `push 0; push 0; push CSIDL_PERSONAL; push 0; call SHGetFolderPathA`.
-4. Change `05` to `1A` (or `23` if your Windows username is Cyrillic).
+4. Change `05` to `23`.
 5. Save, launch the game, select Russian.
 
 ## After patching
 
-- Config and saves live in `%APPDATA%\My Games\HotlineMiami`
-  (or `%PROGRAMDATA%\My Games\HotlineMiami`).
+- Config and saves live in `%PROGRAMDATA%\My Games\HotlineMiami`.
 - **Verifying file integrity in Steam** or a game update restores the
   original exe — just run the patcher again.
 - The old folder in Documents is no longer used by the game.

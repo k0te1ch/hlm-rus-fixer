@@ -263,7 +263,7 @@ impl eframe::App for App {
             ui.add_space(6.0);
             ui.vertical_centered(|ui| {
                 ui.label(
-                    RichText::new("патчит 1 байт: игра хранит настройки в %APPDATA% (или %PROGRAMDATA%) вместо «Документов» • бэкап создаётся автоматически")
+                    RichText::new("патчит 1 байт: игра хранит настройки в %PROGRAMDATA% вместо «Документов» • бэкап создаётся автоматически")
                         .size(11.0)
                         .color(Color32::from_rgb(110, 100, 130)),
                 );
