@@ -1,0 +1,17 @@
+[package]
+name = "hlm-rus-fixer"
+version = "1.0.0"
+edition = "2021"
+description = "Patches Hotline Miami (updated/GL build) to store its config in %APPDATA% instead of Documents, fixing the broken Russian localization on systems with a non-ASCII Documents path"
+
+[dependencies]
+eframe = "0.31"
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = 2
+lto = true
+codegen-units = 1
+strip = true

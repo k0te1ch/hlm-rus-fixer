@@ -1,0 +1,23 @@
+target/
+hlm-rus-fixer.exe
+*.hlm-rus-fixer.bak
+
+# AI assistant artifacts — do not commit
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+.planning/
+.cursor/
+.cursorrules
+.aider*
+.windsurf/
+.continue/
+.github/copilot-instructions.md
+.gemini/
+.roo/
+.clinerules
+GEMINI.md
+AGENTS.md
+.mcp.json
+.aislop/
+AISLOP.md
