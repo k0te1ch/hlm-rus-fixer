@@ -41,7 +41,11 @@ struct App {
 
 impl App {
     fn new() -> Self {
-        let mut app = App { games: Vec::new(), log: Vec::new(), done: false };
+        let mut app = App {
+            games: Vec::new(),
+            log: Vec::new(),
+            done: false,
+        };
         app.refresh();
         app
     }
@@ -49,29 +53,51 @@ impl App {
     fn refresh(&mut self) {
         self.games = patch::find_all_game_exes()
             .into_iter()
-            .map(|p| GameEntry { state: game_state(&p), path: p })
+            .map(|p| GameEntry {
+                state: game_state(&p),
+                path: p,
+            })
             .collect();
         if self.games.is_empty() {
             self.info("HotlineGL.exe не найден ни в одной библиотеке Steam.");
             self.info("Положите hlm-rus-fixer.exe рядом с HotlineGL.exe и нажмите «Обновить».");
+        } else if let Some(dir) = patch::save_dir_for(patch::target_csidl()) {
+            self.info(&format!(
+                "После патча настройки и сейвы будут лежать в {}",
+                dir.display()
+            ));
         }
     }
 
     fn info(&mut self, text: &str) {
-        self.log.push(Line { text: text.into(), color: DIM });
+        self.log.push(Line {
+            text: text.into(),
+            color: DIM,
+        });
     }
     fn ok(&mut self, text: &str) {
-        self.log.push(Line { text: text.into(), color: GREEN });
+        self.log.push(Line {
+            text: text.into(),
+            color: GREEN,
+        });
     }
     fn err(&mut self, text: &str) {
-        self.log.push(Line { text: text.into(), color: RED });
+        self.log.push(Line {
+            text: text.into(),
+            color: RED,
+        });
     }
 
-    fn apply(&mut self, target: u8) {
+    fn apply(&mut self, restore: bool) {
         if self.games.is_empty() {
             self.err("Игра не найдена.");
             return;
         }
+        let target = if restore {
+            patch::CSIDL_PERSONAL
+        } else {
+            patch::target_csidl()
+        };
         let mut need_admin = false;
         let mut ok_any = false;
         let paths: Vec<PathBuf> = self.games.iter().map(|g| g.path.clone()).collect();
@@ -94,8 +120,8 @@ impl App {
             relaunch_elevated();
             return;
         }
-        if ok_any && target == patch::CSIDL_APPDATA {
-            match patch::migrate_saves() {
+        if ok_any && !restore {
+            match patch::migrate_saves(target) {
                 Ok(msg) => self.ok(&msg),
                 Err(e) => self.err(&format!("Сейвы не перенесены: {e}")),
             }
@@ -210,7 +236,7 @@ impl eframe::App for App {
                     .min_size(Vec2::new(170.0, 38.0))
                     .corner_radius(6.0);
                     if ui.add_enabled(!self.games.is_empty(), patch_btn).clicked() {
-                        self.apply(patch::CSIDL_APPDATA);
+                        self.apply(false);
                     }
 
                     let restore_btn = egui::Button::new(
@@ -220,7 +246,7 @@ impl eframe::App for App {
                     .min_size(Vec2::new(170.0, 38.0))
                     .corner_radius(6.0);
                     if ui.add_enabled(!self.games.is_empty(), restore_btn).clicked() {
-                        self.apply(patch::CSIDL_PERSONAL);
+                        self.apply(true);
                     }
 
                     let refresh_btn = egui::Button::new(
@@ -237,7 +263,7 @@ impl eframe::App for App {
             ui.add_space(6.0);
             ui.vertical_centered(|ui| {
                 ui.label(
-                    RichText::new("патчит 1 байт: игра хранит настройки в %APPDATA% вместо «Документов» • бэкап создаётся автоматически")
+                    RichText::new("патчит 1 байт: игра хранит настройки в %APPDATA% (или %PROGRAMDATA%) вместо «Документов» • бэкап создаётся автоматически")
                         .size(11.0)
                         .color(Color32::from_rgb(110, 100, 130)),
                 );

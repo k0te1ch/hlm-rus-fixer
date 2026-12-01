@@ -8,6 +8,7 @@ use std::process::Command;
 
 pub const CSIDL_PERSONAL: u8 = 0x05;
 pub const CSIDL_APPDATA: u8 = 0x1A;
+pub const CSIDL_COMMON_APPDATA: u8 = 0x23;
 pub const BACKUP_SUFFIX: &str = "hlm-rus-fixer.bak";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -15,6 +16,38 @@ pub enum State {
     Original,
     Patched,
     Unknown,
+}
+
+/// True, если в пути только ASCII (движок игры ломается о не-ASCII символы).
+fn is_ascii_path(s: &str) -> bool {
+    s.is_ascii()
+}
+
+/// Куда патчить: %APPDATA%, если он латинский; иначе %PROGRAMDATA%
+/// (случай русского имени пользователя Windows).
+pub fn target_csidl() -> u8 {
+    match env::var("APPDATA") {
+        Ok(p) if is_ascii_path(&p) => CSIDL_APPDATA,
+        _ => CSIDL_COMMON_APPDATA,
+    }
+}
+
+/// Папка, куда игра будет складывать конфиг/сейвы после патча.
+pub fn save_dir_for(csidl: u8) -> Option<PathBuf> {
+    let base = match csidl {
+        CSIDL_APPDATA => env::var("APPDATA").ok()?,
+        CSIDL_COMMON_APPDATA => env::var("PROGRAMDATA").ok()?,
+        _ => return None,
+    };
+    Some(Path::new(&base).join(r"My Games\HotlineMiami"))
+}
+
+fn describe_csidl(csidl: u8) -> &'static str {
+    match csidl {
+        CSIDL_APPDATA => "%APPDATA%",
+        CSIDL_COMMON_APPDATA => "%PROGRAMDATA%",
+        _ => "%UNKNOWN%",
+    }
 }
 
 /// Состояние конкретной копии игры.
@@ -29,7 +62,7 @@ pub fn game_state(exe: &Path) -> State {
     };
     match data[sites[0]] {
         CSIDL_PERSONAL => State::Original,
-        CSIDL_APPDATA => State::Patched,
+        CSIDL_APPDATA | CSIDL_COMMON_APPDATA => State::Patched,
         _ => State::Unknown,
     }
 }
@@ -45,13 +78,9 @@ pub fn set_csidl(exe: &Path, target: u8) -> Result<String, String> {
 
     let current = data[sites[0]];
     if current == target {
-        return Ok(if target == CSIDL_APPDATA {
-            "уже пропатчено".into()
-        } else {
-            "уже в оригинальном состоянии".into()
-        });
+        return Ok("уже пропатчено".into());
     }
-    if current != CSIDL_PERSONAL && current != CSIDL_APPDATA {
+    if current != CSIDL_PERSONAL && current != CSIDL_APPDATA && current != CSIDL_COMMON_APPDATA {
         return Err(format!("неожиданный байт 0x{current:02X}, не трогаю"));
     }
 
@@ -65,10 +94,10 @@ pub fn set_csidl(exe: &Path, target: u8) -> Result<String, String> {
         data[off] = target;
     }
     fs::write(exe, &data).map_err(|e| friendly_io(&e))?;
-    Ok(if target == CSIDL_APPDATA {
-        "пропатчено".into()
-    } else {
+    Ok(if target == CSIDL_PERSONAL {
         "восстановлено".into()
+    } else {
+        format!("пропатчено -> {}", describe_csidl(target))
     })
 }
 
@@ -135,7 +164,11 @@ fn parse_pe(data: &[u8]) -> Result<Pe, String> {
         let roff = rd_u32(o + 20)?;
         sections.push((vaddr, vsize.max(rsize), roff));
     }
-    Ok(Pe { sections, import_dir_rva, image_base })
+    Ok(Pe {
+        sections,
+        import_dir_rva,
+        image_base,
+    })
 }
 
 /// Находит оффсеты байта-аргумента CSIDL в вызовах SHGetFolderPathA:
@@ -190,7 +223,11 @@ fn find_csidl_sites(data: &[u8]) -> Result<Vec<usize>, String> {
         // (push CSIDL_PERSONAL или уже пропатченный push CSIDL_APPDATA).
         let back = call.saturating_sub(12);
         for k in back..call {
-            if data[k] == 0x6A && (data[k + 1] == CSIDL_PERSONAL || data[k + 1] == CSIDL_APPDATA) {
+            if data[k] == 0x6A
+                && (data[k + 1] == CSIDL_PERSONAL
+                    || data[k + 1] == CSIDL_APPDATA
+                    || data[k + 1] == CSIDL_COMMON_APPDATA)
+            {
                 sites.push(k + 1);
             }
         }
@@ -262,17 +299,19 @@ fn reg_query(key: &str, value: &str) -> Option<String> {
 
 // ------------------------- Миграция сейвов -------------------------
 
-pub fn migrate_saves() -> Result<String, String> {
+pub fn migrate_saves(target: u8) -> Result<String, String> {
     let docs = reg_query(
         r"HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders",
         "Personal",
     )
     .ok_or("не удалось узнать путь к «Документам»")?;
-    let docs = docs.replace("%USERPROFILE%", &env::var("USERPROFILE").unwrap_or_default());
+    let docs = docs.replace(
+        "%USERPROFILE%",
+        &env::var("USERPROFILE").unwrap_or_default(),
+    );
 
     let src = Path::new(&docs).join(r"My Games\HotlineMiami");
-    let appdata = env::var("APPDATA").map_err(|_| "нет %APPDATA%")?;
-    let dst = Path::new(&appdata).join(r"My Games\HotlineMiami");
+    let dst = save_dir_for(target).ok_or("нет целевой папки")?;
 
     if !src.is_dir() {
         return Ok("Сейвов в «Документах» нет — переносить нечего.".into());
@@ -287,5 +326,8 @@ pub fn migrate_saves() -> Result<String, String> {
             copied += 1;
         }
     }
-    Ok(format!("Сейвы перенесены ({copied} файлов) в {}", dst.display()))
+    Ok(format!(
+        "Сейвы перенесены ({copied} файлов) в {}",
+        dst.display()
+    ))
 }

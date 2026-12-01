@@ -1,75 +1,92 @@
-# Hotline Miami — фикс русского языка (обновлённый билд / HotlineGL)
+# Hotline Miami — Russian Language Fix (updated / HotlineGL build)
 
-## Симптом
+[Русская версия](README.ru.md)
 
-В обновлённой версии (`HotlineGL.exe`) выбираешь русский язык — логотип и
-заставка русские, а **весь остальной текст остаётся английским**.
+[![CI](https://github.com/k0te1ch/hlm-rus-fixer/actions/workflows/ci.yml/badge.svg)](https://github.com/k0te1ch/hlm-rus-fixer/actions/workflows/ci.yml)
 
-## Причина
+## Symptom
 
-Движок игры определяет путь к папке «Документы» через WinAPI-функцию
-`SHGetFolderPathA(CSIDL_PERSONAL)` и криво конвертирует его из UTF-16 в
-узкую строку. Если в пути есть не-ASCII символы (кириллица — например,
-перенаправленная папка `D:\Media\Документы` или русское имя пользователя),
-игра не может прочитать `hotline.cfg` и файлы локализации. В `debug.log`
-путь виден как `D:\Media\?????????\My Games\HotlineMiami\hotline.cfg`.
-Настройки языка не читаются → текст остаётся английским. Логотип при этом
-русский, потому что язык спрайтов берётся из Steam API, а не из конфига.
+In the updated build (`HotlineGL.exe`) you select Russian — the logo and
+splash screen turn Russian, but **all other text stays English**.
 
-Классическое комьюнити-решение — перенести папку «Документы» на латинский
-путь или создать учётку Windows с латинским именем. Это ломает пути у
-других программ и в целом неудобно. Проще пропатчить игру.
+## Root cause
 
-## Фикс
+The game engine resolves the Documents folder via
+`SHGetFolderPathA(CSIDL_PERSONAL)` and mangles non-ASCII characters when
+converting the path from UTF-16. If the path contains Cyrillic — e.g. a
+redirected `D:\Media\Документы` or a Russian Windows username — the game
+can't read `hotline.cfg` and the localization data. In `debug.log` the path
+shows up as `D:\Media\?????????\My Games\HotlineMiami\hotline.cfg`.
+The language setting is never read, so text falls back to English. The logo
+is still Russian because sprite language comes from the Steam API, not the
+config file.
 
-Патч из **одного байта**: в единственном месте вызова
-`SHGetFolderPathA` аргумент `CSIDL_PERSONAL` (`0x05`, папка «Документы»)
-меняется на `CSIDL_APPDATA` (`0x1A`, `%APPDATA%`).
+The classic community workaround — moving the Documents folder to an
+ASCII-only path or creating a Latin-named Windows account — breaks paths
+for other apps. Patching the game itself is much cleaner.
 
-Игра начинает хранить конфиг и сейвы в
-`%APPDATA%\My Games\HotlineMiami` — там путь почти всегда латинский
-(`C:\Users\<имя>\AppData\Roaming\...`), и локализация грузится нормально.
+## The fix
 
-## Патчер
+A **single byte**: at the only call site of `SHGetFolderPathA`, the
+`CSIDL_PERSONAL` argument (`0x05`, Documents) is changed to:
 
-**Просто запустите `hlm-rus-fixer.exe` двойным кликом.** Он сам:
+- `CSIDL_APPDATA` (`0x1A`, `%APPDATA%`) — when your `%APPDATA%` path is
+  ASCII-only;
+- `CSIDL_COMMON_APPDATA` (`0x23`, `%PROGRAMDATA%`) — when your Windows
+  username is Cyrillic (so `%APPDATA%` contains Cyrillic too).
+  `C:\ProgramData` is always ASCII and writable without admin rights.
 
-- находит `HotlineGL.exe` во всех библиотеках Steam;
-- создаёт бэкап (`HotlineGL.hlm-rus-fixer.bak` рядом с exe игры);
-- патчит байт (точку патча находит по таблице импортов — работает на
-  любой сборке exe, а не по жёсткому оффсету);
-- переносит сейвы из «Документов» в `%APPDATA%`;
-- при нехватке прав перезапускается от имени администратора.
+The game then stores its config and saves in
+`%APPDATA%\My Games\HotlineMiami` (or `%PROGRAMDATA%\...`) and the
+localization loads correctly.
 
-Повторный запуск безопасен: уже пропатченный файл пропускается.
+The patcher finds the patch location **via the PE import table**, not a
+hardcoded offset, so it works on any build of the exe.
 
-Сборка из исходников (нужен [Rust](https://rustup.rs)):
+## Patcher
+
+**Run `hlm-rus-fixer.exe`, click "Пропатчить".** It will:
+
+- find `HotlineGL.exe` in all Steam libraries;
+- create a backup (`HotlineGL.hlm-rus-fixer.bak` next to the game exe);
+- patch the byte;
+- migrate saves from Documents to the new location;
+- relaunch itself as administrator via UAC if it lacks write access.
+
+Download the prebuilt binary from
+[Releases](https://github.com/k0te1ch/hlm-rus-fixer/releases).
+
+Build from source (requires [Rust](https://rustup.rs)):
 
 ```
 cargo build --release
 ```
 
-## Ручной патч (без патчера)
+## Manual patch (no patcher)
 
-1. Сделайте копию `HotlineGL.exe`.
-2. Откройте exe в HEX-редакторе.
-3. Найдите последовательность `6A 00 6A 00 6A 05 6A 00 FF 15` —
-   это `push 0; push 0; push CSIDL_PERSONAL; push 0; call SHGetFolderPathA`.
-4. Замените `05` на `1A` (четвёртый байт последовательности).
-5. Сохраните, запустите игру, выберите русский язык.
+1. Back up `HotlineGL.exe`.
+2. Open it in a hex editor.
+3. Find the byte sequence `6A 00 6A 00 6A 05 6A 00 FF 15` —
+   that's `push 0; push 0; push CSIDL_PERSONAL; push 0; call SHGetFolderPathA`.
+4. Change `05` to `1A` (or `23` if your Windows username is Cyrillic).
+5. Save, launch the game, select Russian.
 
-## После патча
+## After patching
 
-- Сейвы и настройки живут в `%APPDATA%\My Games\HotlineMiami`.
-- **Проверка целостности файлов в Steam** и обновления игры вернут
-  оригинальный exe — патч нужно применить заново (просто запустить
-  патчер ещё раз).
-- Старая папка в Документах игрой больше не используется.
+- Config and saves live in `%APPDATA%\My Games\HotlineMiami`
+  (or `%PROGRAMDATA%\My Games\HotlineMiami`).
+- **Verifying file integrity in Steam** or a game update restores the
+  original exe — just run the patcher again.
+- The old folder in Documents is no longer used by the game.
 
-## Откат
+## Reverting
 
-Любой из способов:
+Either:
 
-- удалить `HotlineGL.exe` и переименовать `HotlineGL.hlm-rus-fixer.bak`
-  обратно в `HotlineGL.exe`;
-- Steam → Свойства → Установленные файлы → Проверить целостность.
+- click "Восстановить" in the patcher;
+- delete `HotlineGL.exe` and rename `HotlineGL.hlm-rus-fixer.bak` back;
+- Steam → Properties → Installed Files → Verify integrity.
+
+## License
+
+[MIT](LICENSE)
